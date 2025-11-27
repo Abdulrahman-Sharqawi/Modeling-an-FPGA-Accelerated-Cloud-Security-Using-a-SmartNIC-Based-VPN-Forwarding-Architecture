@@ -1,0 +1,8 @@
+pandas
+numpy
+scikit-learn
+tenseal
+flask
+requests
+joblib
+openpyxl

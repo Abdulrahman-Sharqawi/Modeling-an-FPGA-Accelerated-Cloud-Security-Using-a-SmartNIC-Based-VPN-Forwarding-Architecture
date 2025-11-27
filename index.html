@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cloud VPN Visualizer (Dropdown Version)</title>
+  <style>
+    body {background:#0f1220; color:#e8ecff; font-family:system-ui, sans-serif; margin:0;}
+    header {background:#161a2e; padding:12px 16px; border-bottom:1px solid #1e2442;}
+    h1 {margin:0; font-size:18px;}
+    main {display:flex; gap:12px; padding:12px;}
+    .panel {background:#161a2e; border:1px solid #1e2442; border-radius:12px; padding:12px; flex:1;}
+    button, select, input {background:#1b2140; color:#e8ecff; border:1px solid #2b3567; border-radius:8px; padding:6px 10px;}
+    button:hover {border-color:#3a4aa2;}
+    svg {width:100%; height:400px; background:#0e1220; border-radius:12px;}
+    .node circle {fill:#23306a; stroke:#7aa2ff; stroke-width:2;}
+    .node text {fill:#e8ecff; font-size:12px; font-weight:600; text-anchor:middle;}
+    .link {stroke:#7aa2ff; stroke-opacity:.6; stroke-width:2;}
+    .link.active {stroke:#46d677; stroke-width:3; stroke-opacity:.9;}
+    .log {font-family:monospace; font-size:12px; height:300px; overflow:auto; background:#0e1220; border-radius:8px; padding:8px;}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Cloud VPN Visualizer (Dropdown Version)</h1>
+  </header>
+  <main>
+    <div class="panel" style="flex:0.5">
+      <button id="addNodeBtn">Add Node</button>
+      <hr>
+      <div>
+        <label>Source Node:</label>
+        <select id="srcSel"></select>
+      </div>
+      <div>
+        <label>Target Node:</label>
+        <select id="dstSel"></select>
+      </div>
+      <div>
+        <label>Message:</label>
+        <input type="text" id="msgInput" placeholder="Message...">
+      </div>
+      <div>
+        <label>VLAN:</label>
+        <select id="vlanSel">
+          <option value="100">100</option>
+          <option value="200">200</option>
+          <option value="300">300</option>
+        </select>
+      </div>
+      <button id="sendBtn">Send Message</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+
+    <div class="panel" style="flex:2">
+      <svg id="svg"></svg>
+    </div>
+
+    <div class="panel" style="flex:1">
+      <h3>Event Log</h3>
+      <div class="log" id="log"></div>
+    </div>
+  </main>
+
+  <script>
+    const rand = (n)=> Math.floor(Math.random()*n);
+    const genUUID = ()=> (crypto.randomUUID ? crypto.randomUUID() : ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16)));
+    const genMAC = ()=> `02:00:${Array.from({length:4},()=>rand(256).toString(16).padStart(2,'0')).join(':')}`;
+
+    class VirtualNode{
+      constructor(name,ip){this.name=name;this.id=genUUID();this.mac=genMAC();this.ip=ip;this.x=100+rand(400);this.y=100+rand(200);} }
+    class VirtualNetwork{
+      constructor(){this.nodes=[];this.next=2;}
+      allocIP(){return `10.0.0.${this.next++}`;}
+      addNode(name){const ip=this.allocIP();const n=new VirtualNode(name,ip);this.nodes.push(n);return n;}}
+
+    class VPNFabric{
+      constructor(){this.CAM=new Map();this.links=new Set();}
+      linkKey(a,b,vlan){const [u,v]=[a,b].sort();return `${u}|${v}|${vlan}`;}
+      async send(src,dst,vlan,msg){
+        const key=this.linkKey(src.ip,dst.ip,vlan);
+        const existed=this.CAM.has(key);
+        if(!existed){this.CAM.set(key,true);log(`(3) CAM MISS → Key Establishment`);}
+        this.links.add(key);
+        log(`(6) Forward → ${src.name} → ${dst.name} VLAN ${vlan}: ${msg}`,'ok');
+        renderGraph();
+      }}
+
+    const vnet=new VirtualNetwork();const vpn=new VPNFabric();
+    const svg=document.getElementById('svg');const logEl=document.getElementById('log');
+    const srcSel=document.getElementById('srcSel');const dstSel=document.getElementById('dstSel');
+
+    function updateSelects(){
+      [srcSel,dstSel].forEach(sel=>{sel.innerHTML='';vnet.nodes.forEach(n=>{const o=document.createElement('option');o.value=n.ip;o.textContent=`${n.name} (${n.ip})`;sel.appendChild(o);});});
+    }
+
+    function log(msg,cls=''){const d=document.createElement('div');d.textContent=msg;d.className=cls;logEl.prepend(d);}
+
+    function renderGraph(){
+      svg.innerHTML='';vnet.nodes.forEach(n=>{
+        const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.classList.add('node');
+        const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('r',20);c.setAttribute('cx',n.x);c.setAttribute('cy',n.y);
+        const t=document.createElementNS('http://www.w3.org/2000/svg','text');t.setAttribute('x',n.x);t.setAttribute('y',n.y+4);t.textContent=n.name;
+        g.appendChild(c);g.appendChild(t);svg.appendChild(g);});
+      vpn.links.forEach(k=>{const [ipa,ipb,vlan]=k.split('|');const a=vnet.nodes.find(n=>n.ip===ipa);const b=vnet.nodes.find(n=>n.ip===ipb);if(!a||!b)return;const l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('x1',a.x);l.setAttribute('y1',a.y);l.setAttribute('x2',b.x);l.setAttribute('y2',b.y);l.classList.add('link');svg.prepend(l);});
+    }
+
+    document.getElementById('addNodeBtn').onclick=()=>{const n=vnet.addNode(`Node-${vnet.nodes.length+1}`);updateSelects();renderGraph();log(`Added ${n.name} (${n.ip})`);};
+    document.getElementById('sendBtn').onclick=()=>{
+      const src=vnet.nodes.find(n=>n.ip===srcSel.value);const dst=vnet.nodes.find(n=>n.ip===dstSel.value);
+      if(!src||!dst||src===dst){log('Invalid source/target');return;}
+      const msg=document.getElementById('msgInput').value||`Hello from ${src.name}`;const vlan=document.getElementById('vlanSel').value;vpn.send(src,dst,vlan,msg);
+    };
+    document.getElementById('resetBtn').onclick=()=>{vpn.CAM.clear();vpn.links.clear();renderGraph();log('Reset network');};
+
+    for(let i=0;i<3;i++){document.getElementById('addNodeBtn').click();}
+  </script>
+</body>
+</html>
